@@ -107,7 +107,11 @@ ip_of() { # ip_of v4|v6
     [.[] | {t: ((.Type // .type) | ascii_downcase), a: (.Address // .address)}
          | select(.t | test("private") | not)
          | select(if $w == "v4" then (.t | test("v4")) else (.t == "v6") end)
-         | .a] | first // empty'
+         | {a, shared: (.t | test("shared"))}]
+    | sort_by(.shared) | map(.a) | first // empty'   # prefer dedicated over shared
+}
+has_dedicated_v4() {
+  fly_ips | jq -e '[.[] | ((.Type // .type) | ascii_downcase) | select(test("v4") and (test("shared|private") | not))] | length > 0' >/dev/null
 }
 
 ensure_app() {
@@ -161,12 +165,10 @@ deploy_app() {
 
 ensure_ips() {
   if [[ -z "$(ip_of v6)" ]]; then say "allocate IPv6"; run "$FLY" ips allocate-v6 -a "$FLY_APP" >/dev/null; fi
-  if [[ -z "$(ip_of v4)" ]]; then
-    if [[ "$DEDICATED_V4" == 1 ]]; then
-      say "allocate dedicated IPv4"; run "$FLY" ips allocate-v4 -a "$FLY_APP" --yes >/dev/null
-    else
-      say "allocate shared IPv4"; run "$FLY" ips allocate-v4 --shared -a "$FLY_APP" >/dev/null
-    fi
+  if [[ "$DEDICATED_V4" == 1 ]]; then
+    if ! has_dedicated_v4; then say "allocate dedicated IPv4"; run "$FLY" ips allocate-v4 -a "$FLY_APP" --yes >/dev/null; fi
+  elif [[ -z "$(ip_of v4)" ]]; then
+    say "allocate shared IPv4"; run "$FLY" ips allocate-v4 --shared -a "$FLY_APP" >/dev/null
   fi
 }
 
