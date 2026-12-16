@@ -77,7 +77,25 @@ curl -sH "$H" -X POST $U/reset      # counters + per-IP state (runs are kept)
 
 Other endpoints: `GET /settings`, `GET /runs`, `GET /runs/:id`, `GET /contacts`.
 
-## Deploy (Fly.io)
+## Deploy (Fly.io + Cloudflare DNS, automated)
+
+`scripts/deploy.sh` handles the whole setup and is safe to run again at any time. It creates the Fly app, volume and secrets, deploys a single machine, allocates IPs, upserts **grey-cloud** A/AAAA records in Cloudflare for `forcedham.net` and `www`, requests the TLS certs, and waits until `/healthz` answers.
+
+```bash
+cp .deploy.env.example .deploy.env     # add CF_API_TOKEN, check FLY_APP
+DRY_RUN=1 ./scripts/deploy.sh          # preview every change
+./scripts/deploy.sh                    # do it
+./scripts/deploy.sh status             # Fly IPs, CF records, cert status
+./scripts/deploy.sh dns                # DNS + certs only
+```
+
+- **Needs** `flyctl` (logged in), `jq`, `curl`, `openssl`.
+- **Cloudflare token:** Dashboard → My Profile → API Tokens → Create Custom Token. Grant `Zone → DNS → Edit` and `Zone → Zone → Read`, and under Zone Resources pick *Specific zone → forcedham.net*.
+- **What it touches:** only A/AAAA records at the hosts in `HOSTS`. It fixes the content and the proxy flag and removes duplicates. A CNAME at one of those names stops the script unless you pass `FORCE=1`. MX, TXT and other records are never touched.
+- On the first run it generates `ADMIN_KEY` and a random `OPS_PATH` and writes them to `./.ops-credentials` (mode 600, gitignored).
+- `DEDICATED_V4=1` allocates a dedicated IPv4. The default shared IPv4 only routes traffic that arrives with the domain name (via SNI/Host), so a scanner hitting the bare IP won't reach the app.
+
+### Manual equivalent
 
 ```bash
 fly launch --copy-config --no-deploy        # set a unique app name when prompted

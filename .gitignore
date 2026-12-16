@@ -2,3 +2,5 @@ node_modules/
 data/
 .env.local
 .DS_Store
+.deploy.env
+.ops-credentials
