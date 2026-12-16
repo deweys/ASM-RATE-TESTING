@@ -77,23 +77,62 @@ curl -sH "$H" -X POST $U/reset      # counters + per-IP state (runs are kept)
 
 Other endpoints: `GET /settings`, `GET /runs`, `GET /runs/:id`, `GET /contacts`.
 
-## Deploy (Fly.io + Cloudflare DNS, automated)
+## Cloudflare A/B layout
 
-`scripts/deploy.sh` handles the whole setup and is safe to run again at any time. It creates the Fly app, volume and secrets, deploys a single machine, allocates IPs, upserts **grey-cloud** A/AAAA records in Cloudflare for `forcedham.net` and `www`, requests the TLS certs, and waits until `/healthz` answers.
+The point is to see what Cloudflare's bot detection does to a scanner. So the same origin is published two ways:
+
+| Hostname | DNS | Path |
+|---|---|---|
+| `forcedham.net`, `www.forcedham.net` | **proxied** (orange cloud) | scanner → Cloudflare edge → Fly → app |
+| `origin.forcedham.net` | DNS only (grey cloud) | scanner → Fly → app |
+
+Run the same scan against both hostnames and the difference is Cloudflare's effect.
+
+**How the app tells the two paths apart.** With `CF_TRUST=1` (set in `fly.toml`), the app checks whether the TCP peer that Fly reports is in Cloudflare's published IP ranges. The ranges are refreshed from Cloudflare's API at boot, with a built-in fallback list. Only then does it trust `CF-Connecting-IP` and tag the request `cloudflare`. Anything else is tagged `direct` with its real IP, so a scanner that forges `CF-*` headers against the origin can't pass itself off as Cloudflare traffic. The dashboard and every run split their counts by path, and you can scope a run to one path.
+
+**Reading the results:**
+- **Requests sent by the scanner minus requests seen by the origin = requests Cloudflare stopped.** Free-plan Security Events are sampled, so the origin count is your exact ground truth.
+- Challenge responses carry `cf-mitigated: challenge`. Grep the scanner's output or proxy logs for it.
+- Cloudflare's own 429s from the rate-limit rule never reach the origin. Your app's 429s do. Keep the app profile on `off` for pure Cloudflare measurements.
+
+### Cloudflare protections (Free plan)
+
+```bash
+./scripts/deploy.sh cf status                 # SSL mode, Bot Fight Mode, rate-limit rule
+./scripts/deploy.sh cf bfm on|off             # Bot Fight Mode
+./scripts/deploy.sh cf ratelimit on 30        # block after 30 req / 10s per IP (per Cloudflare data center)
+./scripts/deploy.sh cf ratelimit off          # disable; the threshold is kept for next time
+```
+
+The Free-plan limits are baked in: one rate-limit rule, a 10s period, a 10s block, keyed on IP plus Cloudflare data center. The script refuses to touch a rate-limit rule it didn't create. Change the rule's match expression with `RL_EXPR`.
+
+## Deploy (Fly.io + Cloudflare, automated)
+
+`scripts/deploy.sh` handles the whole setup and is safe to run again at any time. It creates the Fly app, volume and secrets, deploys a single machine and allocates IPs. Then it writes the A/B DNS records, sets SSL/TLS to **Full (strict)**, requests certs for all three hosts, and adds `_acme-challenge` CNAMEs so Fly can keep renewing certs for the proxied hosts through DNS validation. Last, it checks each host and reports whether it answered via Cloudflare or directly.
 
 ```bash
 cp .deploy.env.example .deploy.env     # add CF_API_TOKEN, check FLY_APP
 DRY_RUN=1 ./scripts/deploy.sh          # preview every change
 ./scripts/deploy.sh                    # do it
-./scripts/deploy.sh status             # Fly IPs, CF records, cert status
-./scripts/deploy.sh dns                # DNS + certs only
+./scripts/deploy.sh status             # Fly IPs, DNS, certs, Cloudflare protections
+./scripts/deploy.sh dns                # DNS + SSL mode + certs only
 ```
 
 - **Needs** `flyctl` (logged in), `jq`, `curl`, `openssl`.
-- **Cloudflare token:** Dashboard → My Profile → API Tokens → Create Custom Token. Grant `Zone → DNS → Edit` and `Zone → Zone → Read`, and under Zone Resources pick *Specific zone → forcedham.net*.
-- **What it touches:** only A/AAAA records at the hosts in `HOSTS`. It fixes the content and the proxy flag and removes duplicates. A CNAME at one of those names stops the script unless you pass `FORCE=1`. MX, TXT and other records are never touched.
-- On the first run it generates `ADMIN_KEY` and a random `OPS_PATH` and writes them to `./.ops-credentials` (mode 600, gitignored).
-- `DEDICATED_V4=1` allocates a dedicated IPv4. The default shared IPv4 only routes traffic that arrives with the domain name (via SNI/Host), so a scanner hitting the bare IP won't reach the app.
+- **Cloudflare token:** Dashboard → My Profile → API Tokens → Create Custom Token, with Zone Resources set to *Specific zone → forcedham.net*. Permissions:
+
+  | Permission | Access | Used for |
+  |---|---|---|
+  | Zone → Zone | Read | zone lookup |
+  | Zone → DNS | Edit | A/B records, ACME CNAMEs |
+  | Zone → Zone Settings | Edit | SSL/TLS mode |
+  | Zone → Bot Management | Edit | Bot Fight Mode |
+  | Zone → Zone WAF | Edit | the rate-limit rule |
+
+  A missing permission shows up as Cloudflare error `10000`, and the script says so.
+- **What it touches:** A/AAAA records at the managed hosts, plus `_acme-challenge` CNAMEs for the proxied hosts. It fixes content and proxy state and removes duplicates. A CNAME sitting where an A/AAAA record should go stops the script unless you pass `FORCE=1`. MX, TXT and other records are never touched.
+- On the first run it generates `ADMIN_KEY` and a random `OPS_PATH` and writes them to `./.ops-credentials` (mode 600, gitignored). The dashboard URL uses `origin.forcedham.net`, so Bot Fight Mode never challenges your own ops traffic.
+- `DEDICATED_V4=1` allocates a dedicated IPv4. The default shared IPv4 only routes traffic that arrives with the domain name (via SNI/Host), so a scanner hitting the bare origin IP won't reach the app.
 
 ### Manual equivalent
 
@@ -108,7 +147,7 @@ fly ips list                                 # then add A/AAAA records at your r
 
 Points that will skew results if you get them wrong:
 - **Keep it to one machine.** Per-IP buckets live in memory, so a second machine splits the counters. `fly scale count 1` if needed.
-- **No CDN or WAF in front.** If DNS is on Cloudflare, set the records to DNS-only (grey cloud). Otherwise you end up testing Cloudflare instead of your own throttle.
+- **The proxied hosts measure Cloudflare plus the app; the origin host measures the app alone.** Don't mix them within a run unless you're scoping the run by path.
 - **Client IP:** `fly.toml` sets `CLIENT_IP_HEADER=fly-client-ip`. On Render, Railway and similar hosts, set `TRUST_XFF=1` instead. Do one or the other, or every request will appear to come from the proxy.
 - Fly's edge redirects `http` to `https` (`force_https`). Scanners will see that 301 before they reach the app.
 
@@ -122,6 +161,7 @@ Points that will skew results if you get them wrong:
 | `OPS_PATH` | `__ops` | Randomize it |
 | `PROFILE` | `off` | Starting profile when no saved settings exist |
 | `CLIENT_IP_HEADER` / `TRUST_XFF` | unset / `0` | Where the real client IP comes from |
+| `CF_TRUST` | `0` (`1` in fly.toml) | Trust `CF-Connecting-IP` from verified Cloudflare egress IPs; tag requests by path |
 | `DATA_DIR` | unset | Persists `settings.json` and `runs.json` |
 | `ALLOWLIST` | unset | Comma-separated IPs that skip throttling (still logged) |
 | `DEBUG_HEADERS` | `0` | Adds `X-FH-Action` to responses, for client-side debugging |

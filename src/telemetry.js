@@ -14,7 +14,7 @@ resetCounters();
 
 export function resetCounters() {
   series = new Map();
-  totals = { requests: 0, byStatus: {}, byAction: {}, tags: {}, sigs: {}, tarpitted: 0, tarpitMs: 0, retryViolations: 0, aborted: 0, since: Date.now() };
+  totals = { requests: 0, byStatus: {}, byAction: {}, byEdge: {}, countries: {}, tags: {}, sigs: {}, tarpitted: 0, tarpitMs: 0, retryViolations: 0, aborted: 0, since: Date.now() };
   top = { ips: new Map(), uas: new Map(), paths: new Map() };
   tail = [];
 }
@@ -53,11 +53,14 @@ function bucket(sec) {
 
 // ---------- runs ----------
 class Run {
-  constructor({ name, notes = '', ips = [] }) {
+  constructor({ name, notes = '', ips = [], edge = 'all' }) {
     this.id = crypto.randomBytes(4).toString('hex');
     this.name = name;
     this.notes = notes;
     this.ipFilter = ips;
+    this.edgeFilter = edge;
+    this.byEdge = {};
+    this.countries = {};
     this.profile = state.profile;
     this.settings = structuredClone(state.settings);
     this.startedAt = Date.now();
@@ -78,13 +81,16 @@ class Run {
     this.bans = 0;
     this.frozen = null;
   }
-  matches(ip) {
-    return this.ipFilter.length === 0 || this.ipFilter.includes(ip);
+  matches(ev) {
+    if (this.edgeFilter !== 'all' && ev.edge !== this.edgeFilter) return false;
+    return this.ipFilter.length === 0 || this.ipFilter.includes(ev.ip);
   }
   add(ev) {
     this.requests++;
     inc(this.byStatus, ev.status);
     inc(this.byAction, ev.action);
+    inc(this.byEdge, ev.edge || 'direct');
+    if (ev.country) inc(this.countries, ev.country);
     if (ev.tag) inc(this.tags, ev.tag);
     if (ev.sig) inc(this.sigs, ev.sig);
     if (ev.action === 'waf-sig' || ev.action === 'waf-burst') this.bans++;
@@ -135,6 +141,9 @@ class Run {
       name: this.name,
       notes: this.notes,
       ipFilter: this.ipFilter,
+      edgeFilter: this.edgeFilter,
+      byEdge: this.byEdge,
+      countries: this.countries,
       profile: this.profile,
       settings: this.settings,
       active: !this.endedAt,
@@ -181,11 +190,12 @@ setInterval(() => {
   if (runs.some((r) => !r.endedAt && !r.frozen)) persistRuns();
 }, 30e3).unref();
 
-export function startRun({ name, notes, ips }) {
+export function startRun({ name, notes, ips, edge }) {
   const r = new Run({
     name: String(name || '').trim().slice(0, 80) || `run-${new Date().toISOString().slice(0, 19)}`,
     notes: String(notes || '').slice(0, 500),
     ips: (Array.isArray(ips) ? ips : String(ips || '').split(',')).map((s) => String(s).trim()).filter(Boolean).slice(0, 50),
+    edge: ['cloudflare', 'direct'].includes(edge) ? edge : 'all',
   });
   runs.push(r);
   if (runs.length > 500) runs.shift();
@@ -209,6 +219,8 @@ export function record(ev) {
   totals.requests++;
   inc(totals.byStatus, ev.status);
   inc(totals.byAction, ev.action);
+  inc(totals.byEdge, ev.edge || 'direct');
+  if (ev.country) inc(totals.countries, ev.country);
   if (ev.tag) inc(totals.tags, ev.tag);
   if (ev.sig) inc(totals.sigs, ev.sig);
   if (ev.retryViolation) totals.retryViolations++;
@@ -225,10 +237,10 @@ export function record(ev) {
   b.total++;
   b[category(ev)]++;
 
-  tail.push({ t: ev.ts, ip: ev.ip, m: ev.method, p: ev.path.slice(0, 200), s: ev.status, a: ev.action, d: ev.delayMs, tag: ev.tag, ua: (ev.ua || '').slice(0, 120), ms: ev.ms });
+  tail.push({ t: ev.ts, ip: ev.ip, e: ev.edge, m: ev.method, p: ev.path.slice(0, 200), s: ev.status, a: ev.action, d: ev.delayMs, tag: ev.tag, ua: (ev.ua || '').slice(0, 120), ms: ev.ms });
   if (tail.length > 100) tail.shift();
 
-  for (const r of runs) if (!r.endedAt && !r.frozen && r.matches(ev.ip)) r.add(ev);
+  for (const r of runs) if (!r.endedAt && !r.frozen && r.matches(ev)) r.add(ev);
 }
 
 export function snapshot(seconds = 300) {

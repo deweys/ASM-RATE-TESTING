@@ -6,18 +6,8 @@ import * as telemetry from './telemetry.js';
 import * as site from './site.js';
 import * as ops from './ops.js';
 import { throttlePages } from './views.js';
+import { classify, refreshCloudflareRanges, cfRangesSource } from './edge.js';
 import { text, readBody, parseBody, parseCookies, safeDecode, sleep } from './http.js';
-
-function clientIp(req) {
-  if (env.clientIpHeader) {
-    const v = req.headers[env.clientIpHeader];
-    if (v) return String(v).split(',')[0].trim();
-  }
-  if (env.trustXff && req.headers['x-forwarded-for']) {
-    return String(req.headers['x-forwarded-for']).split(',')[0].trim();
-  }
-  return (req.socket.remoteAddress || 'unknown').replace(/^::ffff:/, '');
-}
 
 async function send(res, out, drip) {
   if (res.destroyed) return false;
@@ -47,7 +37,7 @@ function applyStandardHeaders(out, decision) {
   }
   Object.assign(out.headers, decision.headers);
   if (env.debugHeaders) {
-    out.headers['X-FH-Action'] = decision.action + (decision.delayMs ? `; tarpit=${decision.delayMs}ms` : '');
+    out.headers['X-FH-Action'] = decision.action + (decision.delayMs ? `; tarpit=${decision.delayMs}ms` : '') + `; edge=${decision.edge}`;
   }
 }
 
@@ -64,7 +54,8 @@ const server = http.createServer(async (req, res) => {
 
   if (path === '/healthz') return send(res, text('ok', 200, { 'Cache-Control': 'no-store' }));
 
-  const ip = clientIp(req);
+  const src = classify(req);
+  const ip = src.ip;
   if (path === env.opsPath || path.startsWith(env.opsPath + '/')) {
     try {
       return await send(res, await ops.handle(req, url, ip));
@@ -108,6 +99,7 @@ const server = http.createServer(async (req, res) => {
       out = text('Internal Server Error', 500);
     }
   }
+  decision.edge = src.edge;
   applyStandardHeaders(out, decision);
 
   let delivered = true;
@@ -127,6 +119,8 @@ const server = http.createServer(async (req, res) => {
   telemetry.record({
     ts: t0,
     ip,
+    edge: src.edge,
+    country: src.country,
     ua,
     method: req.method,
     path,
@@ -145,8 +139,10 @@ server.keepAliveTimeout = 65e3;
 server.headersTimeout = 66e3;
 server.requestTimeout = 180e3; // leave room for long tarpits
 
+await refreshCloudflareRanges();
 server.listen(env.port, () => {
   console.log(`[forcedham] listening on :${env.port} | profile=${state.profile} | ops=${env.opsPath}/login`);
+  if (env.cfTrust) console.log(`[forcedham] Cloudflare edge detection on (ranges: ${cfRangesSource})`);
   if (env.generatedKey) console.log(`[forcedham] ADMIN_KEY not set; generated for this boot: ${env.adminKey}`);
   if (!env.clientIpHeader && !env.trustXff) {
     console.log('[forcedham] note: using socket IP. Behind a PaaS proxy set CLIENT_IP_HEADER or TRUST_XFF=1.');

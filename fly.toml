@@ -5,6 +5,7 @@ primary_region = "iad"
 [env]
   PORT = "8080"
   CLIENT_IP_HEADER = "fly-client-ip"
+  CF_TRUST = "1"
   DATA_DIR = "/data"
   PROFILE = "off"
   PUBLIC_URL = "https://forcedham.net"

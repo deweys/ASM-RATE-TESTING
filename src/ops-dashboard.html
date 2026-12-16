@@ -32,7 +32,7 @@ input,select,textarea{background:var(--bg);border:1px solid var(--line);border-r
 .badge{display:inline-block;padding:1px 8px;border-radius:99px;font-size:11px;font-weight:600;background:var(--line)}
 .b-ratelimit{background:var(--ratelimit);color:#fff}.b-waf{background:var(--waf);color:#fff}.b-soft{background:var(--soft);color:#fff}.b-tarpit{background:var(--tarpit);color:#222}
 #toast{position:fixed;bottom:16px;right:16px;background:var(--fg);color:var(--bg);padding:8px 14px;border-radius:8px;opacity:0;transition:opacity .2s}
-.runform{display:grid;grid-template-columns:1fr 1fr 1fr auto;gap:8px;margin-bottom:10px}
+.runform{display:grid;grid-template-columns:1fr 1fr 1fr auto auto;gap:8px;margin-bottom:10px}
 </style>
 </head>
 <body>
@@ -71,6 +71,7 @@ input,select,textarea{background:var(--bg);border:1px solid var(--line);border-r
       <input id="runName" placeholder="Run name (e.g. nuclei-default vs polite)">
       <input id="runNotes" placeholder="Notes (optional)">
       <input id="runIps" placeholder="Scanner IPs, comma-separated (blank = all)">
+      <select id="runEdge" title="Which path to count"><option value="all">Both paths</option><option value="cloudflare">Via Cloudflare</option><option value="direct">Direct to origin</option></select>
       <button id="startRun">Start run</button>
     </div>
     <div class="scroll"><table id="runs"></table></div>
@@ -182,7 +183,7 @@ $('clearBans').onclick = async () => { const r = await post('/bans/clear'); toas
 $('reset').onclick = async () => { if (confirm('Reset all counters and per-IP throttle state? Runs are kept.')) { await post('/reset'); toast('Reset'); } };
 $('pause').onclick = () => { paused = !paused; $('pause').textContent = paused ? 'Resume' : 'Pause'; };
 $('startRun').onclick = async () => {
-  try { const r = await post('/runs', { name: $('runName').value, notes: $('runNotes').value, ips: $('runIps').value }); $('runName').value = $('runNotes').value = ''; toast('Run started: ' + r.name); tick(); } catch (e) { toast(e.message); }
+  try { const r = await post('/runs', { name: $('runName').value, notes: $('runNotes').value, ips: $('runIps').value, edge: $('runEdge').value }); $('runName').value = $('runNotes').value = ''; toast('Run started: ' + r.name); tick(); } catch (e) { toast(e.message); }
 };
 
 // ---------- render ----------
@@ -191,12 +192,12 @@ function render(s) {
   $('clock').textContent = 'up ' + Math.floor(s.uptimeSec / 3600) + 'h ' + Math.floor((s.uptimeSec % 3600) / 60) + 'm';
   const T = s.totals, a = T.byAction;
   const blocked = (a['waf-ban'] || 0) + (a['waf-sig'] || 0) + (a['waf-burst'] || 0);
-  const tiles = [['Req/s (5s)', s.rps5], ['Requests', fmt(T.requests)], ['429s', fmt(a.ratelimit || 0)], ['WAF blocks', fmt(blocked)], ['Soft', fmt(a.soft || 0)],
+  const tiles = [['Req/s (5s)', s.rps5], ['Requests', fmt(T.requests)], ['Via Cloudflare', fmt(T.byEdge.cloudflare || 0)], ['Direct to origin', fmt(T.byEdge.direct || 0)], ['429s', fmt(a.ratelimit || 0)], ['WAF blocks', fmt(blocked)], ['Soft', fmt(a.soft || 0)],
     ['Tarpitted', fmt(T.tarpitted)], ['Retry-After violations', fmt(T.retryViolations)], ['Active bans', fmt(s.throttle.activeBans)], ['Tracked IPs', fmt(s.throttle.trackedIps)]];
   $('tiles').replaceChildren(...tiles.map(([k, v]) => el('div', { class: 'tile' }, el('div', { class: 'v' }, v), el('div', { class: 'k' }, k))));
   drawChart(s.series);
 
-  table('runs', ['Run', 'Status', 'Profile', 'Dur', 'Reqs', 'Avg/s', 'Peak/s', 'Throttled', '429', 'WAF', 'Soft', 'Tarpit', 'RA viol.', '1st throttle', 'Back-off', 'Decoys', ''],
+  table('runs', ['Run', 'Status', 'Path', 'Profile', 'Dur', 'Reqs', 'Avg/s', 'Peak/s', 'Throttled', '429', 'WAF', 'Soft', 'Tarpit', 'RA viol.', '1st throttle', 'Back-off', 'Decoys', ''],
     s.runs.map((r) => {
       const ra = r.byAction || {}, waf = (ra['waf-ban'] || 0) + (ra['waf-sig'] || 0) + (ra['waf-burst'] || 0);
       const decoys = Object.entries(r.tags || {}).filter(([k]) => k.startsWith('decoy:')).length;
@@ -204,17 +205,19 @@ function render(s) {
       const bo = r.backoff ? (r.backoff.beforeRps ?? '—') + ' → ' + (r.backoff.afterRps ?? '—') + (r.backoff.ratio != null ? ' (×' + r.backoff.ratio + ')' : '') : '—';
       const actions = el('span', null, r.active ? el('button', { class: 'ghost', onclick: async () => { await post('/runs/' + r.id + '/stop'); tick(); } }, 'Stop') : '',
         ' ', el('a', { href: OPS + '/api/runs/' + r.id, target: '_blank' }, 'json'));
-      return [el('span', { title: r.notes || '' }, r.name), r.active ? '● live' : 'done', r.profile, r.durationSec + 's', fmt(r.requests), r.avgRps, r.peakRps,
+      const path = (r.edgeFilter && r.edgeFilter !== 'all') ? r.edgeFilter : Object.entries(r.byEdge || {}).map(([k, v]) => k[0].toUpperCase() + ':' + v).join(' ') || 'all';
+      return [el('span', { title: r.notes || '' }, r.name), r.active ? '● live' : 'done', path, r.profile, r.durationSec + 's', fmt(r.requests), r.avgRps, r.peakRps,
         r.throttledPct + '%', fmt(ra.ratelimit || 0), fmt(waf), fmt(ra.soft || 0), fmt(r.tarpitted), fmt(r.retryAfterViolations), ft, bo, decoys, actions];
     }));
   table('bans', ['IP', 'Reason', 'Expires in'], s.throttle.bans.map((b) => [b.ip, b.reason, b.secondsLeft + 's']));
   const rows = [...Object.entries(T.byAction).map(([k, v]) => ['action', k, v]), ...Object.entries(T.sigs).map(([k, v]) => ['signature', k, v]),
-    ...Object.entries(T.tags).map(([k, v]) => [k.split(':')[0], k.split(':').slice(1).join(':'), v]), ...Object.entries(T.byStatus).map(([k, v]) => ['status', k, v])];
+    ...Object.entries(T.tags).map(([k, v]) => [k.split(':')[0], k.split(':').slice(1).join(':'), v]), ...Object.entries(T.byStatus).map(([k, v]) => ['status', k, v]),
+    ...Object.entries(T.byEdge).map(([k, v]) => ['edge', k, v]), ...Object.entries(T.countries).map(([k, v]) => ['CF country', k, v])];
   table('actions', ['Type', 'Name', 'Count'], rows.map((r) => [r[0], r[1], fmt(r[2])]));
   table('topIps', ['IP', 'Requests'], s.top.ips.map((x) => [x.key, fmt(x.count)]));
   table('topUas', ['User agent', 'Requests'], s.top.uas.map((x) => [x.key, fmt(x.count)]));
   table('topPaths', ['Path', 'Requests'], s.top.paths.map((x) => [x.key, fmt(x.count)]));
-  table('tail', ['Time', 'IP', 'Req', 'Status', 'Action', 'ms'], s.tail.map((t) => [new Date(t.t).toLocaleTimeString(), t.ip, t.m + ' ' + t.p, t.s, badge(t.a, t.d), t.ms]));
+  table('tail', ['Time', 'Path', 'IP', 'Req', 'Status', 'Action', 'ms'], s.tail.map((t) => [new Date(t.t).toLocaleTimeString(), t.e === 'cloudflare' ? '☁ CF' : 'direct', t.ip, t.m + ' ' + t.p, t.s, badge(t.a, t.d), t.ms]));
 }
 async function tick() { if (paused) return; try { lastStats = await api('/stats'); render(lastStats); } catch (e) { console.warn(e); } }
 window.addEventListener('resize', () => lastStats && drawChart(lastStats.series));

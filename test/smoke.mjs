@@ -9,7 +9,7 @@ const KEY = 'smoke-test-key';
 const AUTH = { Authorization: `Bearer ${KEY}`, 'Content-Type': 'application/json' };
 
 const srv = spawn(process.execPath, ['src/server.js'], {
-  env: { ...process.env, PORT: String(PORT), ADMIN_KEY: KEY, PROFILE: 'off', DATA_DIR: '' },
+  env: { ...process.env, PORT: String(PORT), ADMIN_KEY: KEY, PROFILE: 'off', DATA_DIR: '', CF_TRUST: '1', CLIENT_IP_HEADER: 'fly-client-ip' },
   stdio: ['ignore', 'pipe', 'inherit'],
 });
 srv.stdout.on('data', (d) => process.env.VERBOSE && process.stdout.write(d));
@@ -34,7 +34,7 @@ async function t(name, fn) {
   }
 }
 
-for (let i = 0; i < 50; i++) {
+for (let i = 0; i < 150; i++) {
   try {
     if ((await get('/healthz')).ok) break;
   } catch {}
@@ -176,6 +176,40 @@ await t('run IP filter excludes other sources', async () => {
   await get('/');
   const s = await ops(`/runs/${run.id}/stop`);
   assert.equal(s.requests, 0);
+});
+
+console.log('cloudflare edge');
+await t('genuine CF egress: trusts CF-Connecting-IP, tags cloudflare', async () => {
+  await reset('off');
+  const run = await ops('/runs', { name: 'cf-only', edge: 'cloudflare' });
+  await get('/', { headers: { 'Fly-Client-IP': '172.64.10.20', 'CF-Connecting-IP': '198.51.100.7', 'CF-IPCountry': 'US', 'CF-Ray': 'abc-IAD' } });
+  await get('/', { headers: { 'Fly-Client-IP': '2606:4700:10::1', 'CF-Connecting-IP': '2001:db8::7' } });
+  const st = await (await fetch(`${BASE}/__ops/api/stats`, { headers: AUTH })).json();
+  assert.equal(st.tail[0].e, 'cloudflare');
+  assert.equal(st.tail[0].ip, '2001:db8::7');
+  assert.equal(st.tail[1].ip, '198.51.100.7');
+  assert.equal(st.totals.countries.US, 1);
+  const s = await ops(`/runs/${run.id}/stop`);
+  assert.equal(s.requests, 2);
+  assert.equal(s.byEdge.cloudflare, 2);
+});
+await t('spoofed CF headers from non-CF peer: tagged direct, real IP kept', async () => {
+  await reset('off');
+  const run = await ops('/runs', { name: 'direct-only', edge: 'direct' });
+  await get('/', { headers: { 'Fly-Client-IP': '203.0.113.5', 'CF-Connecting-IP': '1.2.3.4', 'CF-Ray': 'fake' } });
+  const st = await (await fetch(`${BASE}/__ops/api/stats`, { headers: AUTH })).json();
+  assert.equal(st.tail[0].e, 'direct');
+  assert.equal(st.tail[0].ip, '203.0.113.5');
+  const s = await ops(`/runs/${run.id}/stop`);
+  assert.equal(s.byEdge.direct, 1);
+});
+await t('throttling keys on the real client IP behind Cloudflare', async () => {
+  await reset('polite', { rateLimit: { capacity: 3, refillPerSec: 0.1 } });
+  const viaCf = (client) => get('/', { headers: { 'Fly-Client-IP': '162.158.1.1', 'CF-Connecting-IP': client } });
+  const a = [];
+  for (let i = 0; i < 4; i++) a.push((await viaCf('198.51.100.1')).status);
+  assert.equal(a[3], 429, 'client A limited');
+  assert.equal((await viaCf('198.51.100.2')).status, 200, 'client B unaffected despite same CF egress IP');
 });
 
 srv.kill();

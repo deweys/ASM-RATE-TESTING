@@ -10,6 +10,8 @@ export const env = {
   clientIpHeader: (process.env.CLIENT_IP_HEADER || '').toLowerCase(),
   // Fall back to the left-most X-Forwarded-For entry (Render, Railway, etc.).
   trustXff: bool(process.env.TRUST_XFF, false),
+  // Trust CF-Connecting-IP when the peer is a Cloudflare egress IP; tag requests by edge.
+  cfTrust: bool(process.env.CF_TRUST, false),
   profile: process.env.PROFILE || 'off',
   dataDir: process.env.DATA_DIR || '',
   publicUrl: (process.env.PUBLIC_URL || '').replace(/\/+$/, ''),
