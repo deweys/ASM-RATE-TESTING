@@ -1,0 +1,38 @@
+# Fly.io config. Rename `app` to something unique before `fly launch --copy-config`.
+app = "forcedham-target"
+primary_region = "iad"
+
+[env]
+  PORT = "8080"
+  CLIENT_IP_HEADER = "fly-client-ip"
+  DATA_DIR = "/data"
+  PROFILE = "off"
+  PUBLIC_URL = "https://forcedham.net"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  # Throttle state lives in memory: keep exactly one machine, always on.
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [http_service.concurrency]
+    type = "requests"
+    soft_limit = 800
+    hard_limit = 1000
+
+  [[http_service.checks]]
+    grace_period = "10s"
+    interval = "30s"
+    method = "GET"
+    path = "/healthz"
+    timeout = "3s"
+
+[[mounts]]
+  source = "fh_data"
+  destination = "/data"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

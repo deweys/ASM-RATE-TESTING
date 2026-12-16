@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>🍖 forcedham ops</title>
+<style>
+:root{--bg:#f6f4f1;--panel:#fff;--fg:#1f1a17;--muted:#77695f;--line:#e6ddd4;--ok:#6b8fb8;--err:#4a3f3a;--ratelimit:#e0893a;--waf:#c9372c;--soft:#8e63c9;--tarpit:#d9b23a;--accent:#b5452c}
+@media (prefers-color-scheme:dark){:root{--bg:#14110f;--panel:#1d1916;--fg:#efe7e1;--muted:#a3958b;--line:#332c27;--ok:#5b84b5;--err:#9c8f87}}
+*{box-sizing:border-box}body{margin:0;font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--fg)}
+header{display:flex;align-items:center;gap:14px;padding:12px 20px;border-bottom:1px solid var(--line);background:var(--panel);position:sticky;top:0;z-index:3}
+header h1{font-size:16px;margin:0}header .sp{flex:1}a{color:var(--accent)}
+main{padding:16px 20px;display:grid;gap:16px;max-width:1500px;margin:0 auto}
+.row{display:grid;gap:16px}.r2{grid-template-columns:repeat(auto-fit,minmax(420px,1fr))}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px;min-width:0}
+.panel h2{font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:0 0 10px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}
+.tile{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 14px}
+.tile .v{font-size:24px;font-weight:650;font-variant-numeric:tabular-nums}.tile .k{color:var(--muted);font-size:12px}
+canvas{width:100%;height:220px;display:block}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin-top:6px}.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}th,td{text-align:left;padding:5px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+th{color:var(--muted);font-weight:600;font-size:12px}td.wrap{white-space:normal;word-break:break-all}.scroll{overflow:auto;max-height:340px}
+button,select,input,textarea{font:inherit;color:inherit}button{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:6px 12px;cursor:pointer}
+button.ghost{background:transparent;color:var(--fg);border:1px solid var(--line)}button.on{outline:2px solid var(--accent);outline-offset:1px}
+input,select,textarea{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:5px 8px}
+.profiles{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px}.note{color:var(--muted);font-size:12px;min-height:18px}
+.mods{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px;margin-top:10px}
+.mod{border:1px solid var(--line);border-radius:10px;padding:10px}.mod h3{margin:0 0 6px;font-size:14px;display:flex;justify-content:space-between;align-items:center}
+.f{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:4px 0;font-size:13px}.f input[type=number]{width:96px}
+.badge{display:inline-block;padding:1px 8px;border-radius:99px;font-size:11px;font-weight:600;background:var(--line)}
+.b-ratelimit{background:var(--ratelimit);color:#fff}.b-waf{background:var(--waf);color:#fff}.b-soft{background:var(--soft);color:#fff}.b-tarpit{background:var(--tarpit);color:#222}
+#toast{position:fixed;bottom:16px;right:16px;background:var(--fg);color:var(--bg);padding:8px 14px;border-radius:8px;opacity:0;transition:opacity .2s}
+.runform{display:grid;grid-template-columns:1fr 1fr 1fr auto;gap:8px;margin-bottom:10px}
+</style>
+</head>
+<body>
+<header>
+  <h1>🍖 forcedham ops</h1>
+  <span class="badge" id="profileBadge">…</span>
+  <span class="sp"></span>
+  <span class="note" id="clock"></span>
+  <button class="ghost" id="pause">Pause</button>
+  <a href="%%OPS%%/logout">log out</a>
+</header>
+<main>
+  <div class="tiles" id="tiles"></div>
+
+  <div class="panel">
+    <h2>Requests / second (last 5 min)</h2>
+    <canvas id="chart"></canvas>
+    <div class="legend" id="legend"></div>
+  </div>
+
+  <div class="panel">
+    <h2>Throttle controls</h2>
+    <div class="profiles" id="profiles"></div>
+    <div class="note" id="profileNote"></div>
+    <div class="mods" id="mods"></div>
+    <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
+      <button id="apply">Apply settings</button>
+      <button class="ghost" id="clearBans">Clear bans</button>
+      <button class="ghost" id="reset">Reset counters + IP state</button>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>Test runs</h2>
+    <div class="runform">
+      <input id="runName" placeholder="Run name (e.g. nuclei-default vs polite)">
+      <input id="runNotes" placeholder="Notes (optional)">
+      <input id="runIps" placeholder="Scanner IPs, comma-separated (blank = all)">
+      <button id="startRun">Start run</button>
+    </div>
+    <div class="scroll"><table id="runs"></table></div>
+  </div>
+
+  <div class="row r2">
+    <div class="panel"><h2>Active bans</h2><div class="scroll"><table id="bans"></table></div></div>
+    <div class="panel"><h2>Actions, tags &amp; signatures (since reset)</h2><div class="scroll"><table id="actions"></table></div></div>
+  </div>
+  <div class="row r2">
+    <div class="panel"><h2>Top IPs</h2><div class="scroll"><table id="topIps"></table></div></div>
+    <div class="panel"><h2>Top user agents</h2><div class="scroll"><table id="topUas"></table></div></div>
+  </div>
+  <div class="row r2">
+    <div class="panel"><h2>Top paths</h2><div class="scroll"><table id="topPaths"></table></div></div>
+    <div class="panel"><h2>Live tail</h2><div class="scroll"><table id="tail"></table></div></div>
+  </div>
+</main>
+<div id="toast"></div>
+<script>
+const OPS = '%%OPS%%';
+const CATS = [['ok','Served'],['tarpit','Tarpitted'],['soft','Soft-throttled'],['ratelimit','429'],['waf','WAF block'],['err','5xx']];
+const $ = (id) => document.getElementById(id);
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+let paused = false, settings = null, schema = null, lastStats = null;
+
+function el(tag, attrs, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k === 'class') n.className = v; else if (k.startsWith('on')) n.addEventListener(k.slice(2), v); else if (v !== false && v != null) n.setAttribute(k, v === true ? '' : v);
+  }
+  for (const k of kids.flat()) if (k != null) n.append(k.nodeType ? k : String(k));
+  return n;
+}
+function toast(msg) { const t = $('toast'); t.textContent = msg; t.style.opacity = 1; clearTimeout(toast.t); toast.t = setTimeout(() => (t.style.opacity = 0), 2200); }
+async function api(path, opts = {}) {
+  const r = await fetch(OPS + '/api' + path, { credentials: 'same-origin', ...opts, headers: { 'X-Ops': '1', 'Content-Type': 'application/json' } });
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 404 && !j.error) { location.href = OPS + '/login'; throw new Error('logged out'); }
+  if (!r.ok) throw new Error(j.error || (j.errors || []).join('; ') || r.status);
+  return j;
+}
+const post = (p, body) => api(p, { method: 'POST', body: JSON.stringify(body || {}) });
+const fmt = (n) => (n == null ? '—' : Number(n).toLocaleString());
+function table(id, head, rows) {
+  const t = $(id); t.replaceChildren(el('tr', null, head.map((h) => el('th', null, h))), ...rows.map((r) => el('tr', null, r.map((c) => (c && c.nodeType ? el('td', null, c) : el('td', { class: String(c).length > 40 ? 'wrap' : '' }, c ?? ''))))));
+}
+function badge(action, delay) {
+  const cls = action === 'ratelimit' ? 'b-ratelimit' : action.startsWith('waf') ? 'b-waf' : action === 'soft' ? 'b-soft' : delay ? 'b-tarpit' : '';
+  return el('span', { class: 'badge ' + cls }, action === 'pass' && delay ? 'tarpit ' + delay + 'ms' : action);
+}
+
+// ---------- chart ----------
+function drawChart(series) {
+  const c = $('chart'), dpr = window.devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight;
+  c.width = w * dpr; c.height = h * dpr;
+  const g = c.getContext('2d'); g.scale(dpr, dpr); g.clearRect(0, 0, w, h);
+  const padL = 36, padB = 18, padT = 8, cw = w - padL, ch = h - padB - padT;
+  g.translate(0, padT); const chartH = h - padT; // leave room for top label
+  const max = Math.max(5, ...series.map((b) => b.total));
+  const nice = Math.pow(10, Math.floor(Math.log10(max))) * (max / Math.pow(10, Math.floor(Math.log10(max))) > 5 ? 10 : max / Math.pow(10, Math.floor(Math.log10(max))) > 2 ? 5 : 2);
+  g.font = '11px system-ui'; g.fillStyle = css('--muted'); g.strokeStyle = css('--line'); g.lineWidth = 1;
+  for (let i = 0; i <= 4; i++) { const y = ch - (ch * i) / 4; g.beginPath(); g.moveTo(padL, y + 0.5); g.lineTo(w, y + 0.5); g.stroke(); g.fillText(Math.round((nice * i) / 4), 2, y + 4); }
+  const bw = cw / series.length;
+  series.forEach((b, i) => {
+    let y = ch;
+    for (const [k] of CATS) {
+      if (!b[k]) continue;
+      const bh = (b[k] / nice) * ch; g.fillStyle = css('--' + k); g.fillRect(padL + i * bw, y - bh, Math.max(1, bw - 0.5), bh); y -= bh;
+    }
+  });
+  g.fillStyle = css('--muted'); g.fillText('-5m', padL, chartH - 3); g.fillText('now', w - 22, chartH - 3);
+}
+$('legend').append(...CATS.map(([k, label]) => el('span', null, el('i', { style: 'background:var(--' + k + ')' }), label)));
+
+// ---------- controls ----------
+async function loadSettings() {
+  const s = await api('/settings'); settings = s.settings; schema = s.schema;
+  $('profiles').replaceChildren(...s.profiles.map((p) => el('button', { class: 'ghost' + (p === s.profile ? ' on' : ''), title: s.profileNotes[p], onclick: () => applyProfile(p) }, p)));
+  $('profileNote').textContent = s.profileNotes[s.profile] || 'Custom settings.';
+  const labels = { rateLimit: '429 rate limit', waf: 'WAF blocks', tarpit: 'Tarpit', soft: 'Soft throttle', app: 'App & decoys' };
+  $('mods').replaceChildren(...Object.entries(schema).map(([mod, fields]) => {
+    const box = el('div', { class: 'mod' }, el('h3', null, labels[mod] || mod));
+    for (const [k, rule] of Object.entries(fields)) {
+      const id = 'f-' + mod + '-' + k, v = settings[mod][k];
+      let input;
+      if (rule === 'bool') input = el('input', { type: 'checkbox', id, checked: v });
+      else if (typeof rule[0] === 'string') input = el('select', { id }, rule.map((o) => el('option', { selected: o === v }, o)));
+      else input = el('input', { type: 'number', id, value: v, min: rule[0], max: rule[1], step: 'any' });
+      if (k === 'enabled') box.firstChild.append(input); else box.append(el('label', { class: 'f', for: id }, k, input));
+    }
+    return box;
+  }));
+}
+function readForm() {
+  const patch = {};
+  for (const [mod, fields] of Object.entries(schema)) {
+    patch[mod] = {};
+    for (const [k, rule] of Object.entries(fields)) {
+      const n = $('f-' + mod + '-' + k);
+      patch[mod][k] = rule === 'bool' ? n.checked : typeof rule[0] === 'string' ? n.value : Number(n.value);
+    }
+  }
+  return patch;
+}
+async function applyProfile(name) { try { await post('/profile', { name }); await loadSettings(); toast('Profile: ' + name); } catch (e) { toast(e.message); } }
+$('apply').onclick = async () => { try { await api('/settings', { method: 'PATCH', body: JSON.stringify(readForm()) }); await loadSettings(); toast('Settings applied'); } catch (e) { toast(e.message); } };
+$('clearBans').onclick = async () => { const r = await post('/bans/clear'); toast('Cleared ' + r.cleared + ' IP state(s)'); };
+$('reset').onclick = async () => { if (confirm('Reset all counters and per-IP throttle state? Runs are kept.')) { await post('/reset'); toast('Reset'); } };
+$('pause').onclick = () => { paused = !paused; $('pause').textContent = paused ? 'Resume' : 'Pause'; };
+$('startRun').onclick = async () => {
+  try { const r = await post('/runs', { name: $('runName').value, notes: $('runNotes').value, ips: $('runIps').value }); $('runName').value = $('runNotes').value = ''; toast('Run started: ' + r.name); tick(); } catch (e) { toast(e.message); }
+};
+
+// ---------- render ----------
+function render(s) {
+  $('profileBadge').textContent = 'profile: ' + s.profile;
+  $('clock').textContent = 'up ' + Math.floor(s.uptimeSec / 3600) + 'h ' + Math.floor((s.uptimeSec % 3600) / 60) + 'm';
+  const T = s.totals, a = T.byAction;
+  const blocked = (a['waf-ban'] || 0) + (a['waf-sig'] || 0) + (a['waf-burst'] || 0);
+  const tiles = [['Req/s (5s)', s.rps5], ['Requests', fmt(T.requests)], ['429s', fmt(a.ratelimit || 0)], ['WAF blocks', fmt(blocked)], ['Soft', fmt(a.soft || 0)],
+    ['Tarpitted', fmt(T.tarpitted)], ['Retry-After violations', fmt(T.retryViolations)], ['Active bans', fmt(s.throttle.activeBans)], ['Tracked IPs', fmt(s.throttle.trackedIps)]];
+  $('tiles').replaceChildren(...tiles.map(([k, v]) => el('div', { class: 'tile' }, el('div', { class: 'v' }, v), el('div', { class: 'k' }, k))));
+  drawChart(s.series);
+
+  table('runs', ['Run', 'Status', 'Profile', 'Dur', 'Reqs', 'Avg/s', 'Peak/s', 'Throttled', '429', 'WAF', 'Soft', 'Tarpit', 'RA viol.', '1st throttle', 'Back-off', 'Decoys', ''],
+    s.runs.map((r) => {
+      const ra = r.byAction || {}, waf = (ra['waf-ban'] || 0) + (ra['waf-sig'] || 0) + (ra['waf-burst'] || 0);
+      const decoys = Object.entries(r.tags || {}).filter(([k]) => k.startsWith('decoy:')).length;
+      const ft = r.firstThrottle ? r.firstThrottle.type + ' @' + r.firstThrottle.atSec + 's' : '—';
+      const bo = r.backoff ? (r.backoff.beforeRps ?? '—') + ' → ' + (r.backoff.afterRps ?? '—') + (r.backoff.ratio != null ? ' (×' + r.backoff.ratio + ')' : '') : '—';
+      const actions = el('span', null, r.active ? el('button', { class: 'ghost', onclick: async () => { await post('/runs/' + r.id + '/stop'); tick(); } }, 'Stop') : '',
+        ' ', el('a', { href: OPS + '/api/runs/' + r.id, target: '_blank' }, 'json'));
+      return [el('span', { title: r.notes || '' }, r.name), r.active ? '● live' : 'done', r.profile, r.durationSec + 's', fmt(r.requests), r.avgRps, r.peakRps,
+        r.throttledPct + '%', fmt(ra.ratelimit || 0), fmt(waf), fmt(ra.soft || 0), fmt(r.tarpitted), fmt(r.retryAfterViolations), ft, bo, decoys, actions];
+    }));
+  table('bans', ['IP', 'Reason', 'Expires in'], s.throttle.bans.map((b) => [b.ip, b.reason, b.secondsLeft + 's']));
+  const rows = [...Object.entries(T.byAction).map(([k, v]) => ['action', k, v]), ...Object.entries(T.sigs).map(([k, v]) => ['signature', k, v]),
+    ...Object.entries(T.tags).map(([k, v]) => [k.split(':')[0], k.split(':').slice(1).join(':'), v]), ...Object.entries(T.byStatus).map(([k, v]) => ['status', k, v])];
+  table('actions', ['Type', 'Name', 'Count'], rows.map((r) => [r[0], r[1], fmt(r[2])]));
+  table('topIps', ['IP', 'Requests'], s.top.ips.map((x) => [x.key, fmt(x.count)]));
+  table('topUas', ['User agent', 'Requests'], s.top.uas.map((x) => [x.key, fmt(x.count)]));
+  table('topPaths', ['Path', 'Requests'], s.top.paths.map((x) => [x.key, fmt(x.count)]));
+  table('tail', ['Time', 'IP', 'Req', 'Status', 'Action', 'ms'], s.tail.map((t) => [new Date(t.t).toLocaleTimeString(), t.ip, t.m + ' ' + t.p, t.s, badge(t.a, t.d), t.ms]));
+}
+async function tick() { if (paused) return; try { lastStats = await api('/stats'); render(lastStats); } catch (e) { console.warn(e); } }
+window.addEventListener('resize', () => lastStats && drawChart(lastStats.series));
+loadSettings().then(tick); setInterval(tick, 1000);
+</script>
+</body>
+</html>

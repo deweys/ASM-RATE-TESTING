@@ -1,0 +1,13 @@
+{
+  "name": "forcedham-target",
+  "version": "1.0.0",
+  "description": "Controlled, throttle-configurable web target for OASM/EASM scanner rate testing",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "DEBUG_HEADERS=1 ADMIN_KEY=dev node --watch src/server.js",
+    "test": "node test/smoke.mjs"
+  }
+}
